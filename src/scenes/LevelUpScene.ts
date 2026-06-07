@@ -22,9 +22,11 @@ export class LevelUpScene extends Phaser.Scene {
 
   constructor() { super({ key: 'LevelUpScene' }) }
 
-  create(data: { playerId: string; parentKey: string }) {
+  create(data: { heroId?: string; playerId: string; parentKey: string }) {
     this.parentKey = data.parentKey
-    this.hero = GameState.getInstance().getHeroForPlayer(data.playerId)!
+    const state = GameState.getInstance()
+    this.hero = (data.heroId ? state.heroes.find(h => h.id === data.heroId) : undefined)
+      ?? state.getHeroForPlayer(data.playerId)!
 
     const { width, height } = this.scale
 

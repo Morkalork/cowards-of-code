@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { GameState } from '../game/state/GameState'
+import { loadGame } from '../game/state/save'
 import type { UIOverlayScene } from './UIOverlayScene'
 import { TILE_COLORS, colorToHex } from '../game/maps/tileColors'
 import { TILE_SIZE } from '../game/maps/testMap'
@@ -7,8 +8,14 @@ import { TILE_SIZE } from '../game/maps/testMap'
 const ROWS_PER_TICK = 2   // rows rendered per frame — keeps bar visibly animated
 
 export class LoadingScene extends Phaser.Scene {
+  private loadFromSave = false
+
   constructor() {
     super({ key: 'LoadingScene' })
+  }
+
+  init(data: { load?: boolean }) {
+    this.loadFromSave = data?.load === true
   }
 
   create() {
@@ -38,7 +45,13 @@ export class LoadingScene extends Phaser.Scene {
     }).setOrigin(0.5, 0)
 
     // Build game state (fast — pure data, no rendering)
-    GameState.getInstance().newGame()
+    if (this.loadFromSave) {
+      // loadGame() may have already run from the menu; re-run is harmless and
+      // guarantees the singleton is populated even if the scene was entered directly.
+      if (!GameState.getInstance().map) loadGame()
+    } else {
+      GameState.getInstance().newGame()
+    }
     const map = GameState.getInstance().map!
 
     // Prepare off-screen canvas for tile pre-rendering

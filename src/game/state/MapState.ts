@@ -9,6 +9,7 @@ export type MapObjectType =
   | 'coffee_shop'
   | 'so_portal'
   | 'neutral_camp'
+  | 'artifact'
 
 export interface MapObject {
   id: string
@@ -18,6 +19,7 @@ export interface MapObject {
   townId?: string            // for type === 'town'
   income?: { [k: string]: number }
   armyStrength?: number      // neutral camp difficulty
+  artifactId?: string        // for type === 'artifact'
 }
 
 export const TILE_MOVEMENT_COST: Record<TileType, number> = {
@@ -98,4 +100,33 @@ export class MapState {
     const obj = this.objects.find(o => o.id === objectId)
     if (obj) obj.playerId = playerId
   }
+
+  toJSON(): SerializedMap {
+    return {
+      width: this.width,
+      height: this.height,
+      tiles: this.tiles.map(row => [...row]),
+      objects: this.objects.map(o => ({ ...o })),
+      fog: this.fog.map(row => [...row]),
+    }
+  }
+
+  static fromJSON(data: SerializedMap): MapState {
+    const map = new MapState(
+      data.width,
+      data.height,
+      data.tiles.map(row => [...row]),
+      data.objects.map(o => ({ ...o })),
+    )
+    map.fog = data.fog.map(row => [...row])
+    return map
+  }
+}
+
+export interface SerializedMap {
+  width: number
+  height: number
+  tiles: TileType[][]
+  objects: MapObject[]
+  fog: FogState[][]
 }

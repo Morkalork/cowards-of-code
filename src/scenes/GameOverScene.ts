@@ -1,5 +1,6 @@
 import Phaser from 'phaser'
 import { GameState } from '../game/state/GameState'
+import { deleteSave } from '../game/state/save'
 
 /** End-of-game screen: declares the winner and offers a restart. */
 export class GameOverScene extends Phaser.Scene {
@@ -12,6 +13,8 @@ export class GameOverScene extends Phaser.Scene {
     const state = GameState.getInstance()
     const winnerId = data.winnerId ?? state.winner ?? 'p1'
     const playerWon = winnerId === 'p1'
+
+    deleteSave()   // the game is decided — clear any save so the menu won't offer Continue
 
     this.add.rectangle(0, 0, width, height, 0x05060f).setOrigin(0)
 

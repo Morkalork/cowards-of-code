@@ -9,17 +9,21 @@ import { findPath, pathCost, pathSplitIndex } from '../../utils/pathfinding'
 import { resolveCombat, armyPower } from '../../utils/combat-resolver'
 import { neutralArmyStacks } from '../combat/neutralArmy'
 import { combatXp } from '../../utils/combat-calculator'
+import { getArtifactById } from '../artifacts'
 import { gameLog } from '../../utils/game-log'
 
 const RECRUIT_PER_TURN_CAP = 6   // safety cap on build/recruit loop iterations
 const MOVE_STEPS_CAP = 5          // safety cap on move+act iterations per turn
 /** Only initiate a fight when our power is at least this fraction of the enemy's. */
 const ATTACK_POWER_RATIO = 0.75
+/** Keep at least this much CPU in reserve before spending on hiring a new hero. */
+const HIRE_CPU_RESERVE = 500
 
 /**
  * A framework-free AI opponent, driven once per AI turn from {@link GameState.endTurn}.
- * It runs its economy (build + recruit), then walks its hero toward the nearest
- * worthwhile objective and resolves any combat headlessly via {@link resolveCombat}.
+ * It runs its economy (build + hire + recruit), then walks each of its heroes toward the
+ * nearest worthwhile (and unclaimed) objective and resolves combat headlessly via
+ * {@link resolveCombat}.
  */
 export class AIPlayer {
   /** Run the full turn for `state.currentPlayer` (assumed to be an AI). */
@@ -29,17 +33,19 @@ export class AIPlayer {
     if (!player) return report
 
     const town = state.towns.find(t => t.playerId === player.id)
-    const hero = state.getHeroForPlayer(player.id)
     gameLog.debug(
-      `AI ${player.id} turn: hero=${hero ? `(${hero.position.x},${hero.position.y}) MP${hero.movementPoints} army×${hero.army.length}` : 'none'}, ` +
+      `AI ${player.id} turn: heroes=${state.getHeroesForPlayer(player.id).length}, ` +
       `cpu=${state.resources[player.id]?.cpuCycles ?? 0}`,
     )
 
     if (town) {
-      this.runEconomy(state, player.id, town, hero, report)
+      this.runEconomy(state, player.id, town, report)
     }
-    if (hero && hero.army.length > 0) {
-      this.runHero(state, player.id, hero, report)
+
+    // Move each hero toward a distinct objective (claimed tiles steer them apart).
+    const claimed = new Set<string>()
+    for (const hero of state.getHeroesForPlayer(player.id)) {
+      if (hero.army.length > 0) this.runHero(state, player.id, hero, report, claimed)
     }
 
     return report
@@ -48,7 +54,7 @@ export class AIPlayer {
   // ── Economy ──────────────────────────────────────────────────────────────────
 
   private runEconomy(
-    state: GameState, playerId: string, town: Town, hero: Hero | undefined, report: string[],
+    state: GameState, playerId: string, town: Town, report: string[],
   ): void {
     // Build the cheapest currently-buildable building, repeating while affordable.
     const buildings = getFaction(town.faction).buildings
@@ -70,11 +76,17 @@ export class AIPlayer {
       if (!built) break
     }
 
-    // Recruit affordable units. With a hero on the town they join the army,
-    // otherwise they wait in the garrison.
-    const heroOnTown = hero
-      && hero.position.x === town.position.x
-      && hero.position.y === town.position.y
+    // Hire a hero when The Basement is built and we have a CPU surplus
+    // (the cap and cost are enforced inside hireHero).
+    if (town.canHireHeroes() && (state.resources[playerId]?.cpuCycles ?? 0) >= HIRE_CPU_RESERVE) {
+      const newHero = state.hireHero(playerId, town.id)
+      if (newHero) report.push(`AI hired ${newHero.name} from The Basement.`)
+    }
+
+    // Recruit affordable units. If a hero is standing on the town they join its
+    // army (the just-hired one counts), otherwise they wait in the garrison.
+    const heroOnTown = state.getHeroesForPlayer(playerId).find(h =>
+      h.position.x === town.position.x && h.position.y === town.position.y)
     const speedPenalty = town.technicalDebt >= 50 ? 2 : undefined
 
     for (const unitId of Object.keys(town.unitPools)) {
@@ -91,7 +103,7 @@ export class AIPlayer {
       if (!newRes) continue
       state.resources[playerId] = newRes
 
-      const dest = heroOnTown ? hero!.army : town.garrison
+      const dest = heroOnTown ? heroOnTown.army : town.garrison
       addToArmy(dest, unitId, count, unitDef.health, speedPenalty)
       report.push(`AI recruited ${count} ${unitDef.name}.`)
     }
@@ -99,16 +111,28 @@ export class AIPlayer {
 
   // ── Hero movement & combat ─────────────────────────────────────────────────────
 
-  private runHero(state: GameState, playerId: string, hero: Hero, report: string[]): void {
+  private runHero(state: GameState, playerId: string, hero: Hero, report: string[], claimed: Set<string>): void {
+    const town = state.towns.find(t => t.playerId === playerId)
+
+    // Pick up anything waiting in the garrison if we begin the turn at home.
+    if (this.collectGarrison(town, hero)) {
+      report.push('AI reinforced its hero from the garrison.')
+    }
+
     for (let step = 0; step < MOVE_STEPS_CAP; step++) {
       if (hero.movementPoints <= 0) break
 
-      const target = this.chooseTarget(state, playerId, hero)
+      // Returning home to absorb a worthwhile garrison takes priority over roaming.
+      const goingHome = town != null && this.shouldGoHome(town, hero)
+      const target = goingHome
+        ? { x: town!.position.x, y: town!.position.y }
+        : this.chooseTarget(state, playerId, hero, claimed)
       if (!target) {
         gameLog.debug(`AI ${playerId}: no reachable target (power ${armyPower(hero.army).toFixed(0)}).`)
         break
       }
-      gameLog.debug(`AI ${playerId}: heading to (${target.x},${target.y}).`)
+      if (!goingHome) claimed.add(`${target.x},${target.y}`)  // keep other heroes off it
+      gameLog.debug(`AI ${playerId}: heading to (${target.x},${target.y})${goingHome ? ' [collect garrison]' : ''}.`)
 
       const path = findPath(state.map!, hero.position.x, hero.position.y, target.x, target.y)
       if (path.length === 0) break
@@ -124,17 +148,49 @@ export class AIPlayer {
       const reachedTarget = dest.x === target.x && dest.y === target.y
       if (!reachedTarget) break  // ran out of movement mid-route; resume next turn
 
+      // Reached our own town to collect the garrison → absorb it and keep going.
+      if (goingHome) {
+        if (this.collectGarrison(town, hero)) {
+          report.push('AI reinforced its hero from the garrison.')
+        }
+        continue
+      }
+
       const acted = this.actOnTile(state, playerId, hero, dest.x, dest.y, report)
       if (acted === 'combat') break  // one fight per turn
     }
   }
 
-  /** Pick the nearest reachable worthwhile objective tile, or null if none. */
-  private chooseTarget(state: GameState, playerId: string, hero: Hero): { x: number; y: number } | null {
+  /** Merge the town garrison into the hero's army when the hero stands on the town. */
+  private collectGarrison(town: Town | undefined, hero: Hero): boolean {
+    if (!town || town.garrison.length === 0) return false
+    if (hero.position.x !== town.position.x || hero.position.y !== town.position.y) return false
+    for (const stack of town.garrison) {
+      const def = getUnitDefinition(town.faction, stack.unitId)
+      const hpPerUnit = def ? def.health : Math.ceil(stack.currentHp / Math.max(1, stack.count))
+      addToArmy(hero.army, stack.unitId, stack.count, hpPerUnit, stack.speedPenalty)
+    }
+    town.garrison = []
+    return true
+  }
+
+  /** Worth a trip home when the garrison adds at least half the hero's current power. */
+  private shouldGoHome(town: Town, hero: Hero): boolean {
+    if (town.garrison.length === 0) return false
+    const atHome = hero.position.x === town.position.x && hero.position.y === town.position.y
+    if (atHome) return false
+    return armyPower(town.garrison) >= 0.5 * Math.max(1, armyPower(hero.army))
+  }
+
+  /** Pick the nearest reachable worthwhile objective tile (skipping claimed tiles), or null. */
+  private chooseTarget(
+    state: GameState, playerId: string, hero: Hero, claimed: Set<string>,
+  ): { x: number; y: number } | null {
     const myPower = armyPower(hero.army)
     const candidates: MapObject[] = []
 
     for (const obj of state.map!.objects) {
+      if (claimed.has(`${obj.position.x},${obj.position.y}`)) continue  // another hero took it
       if (obj.type === 'town') {
         if (obj.playerId === playerId) continue
         // Enemy town: only worth attacking if we can likely win.
@@ -144,6 +200,8 @@ export class AIPlayer {
         if (obj.playerId !== null) continue
         const defenders = neutralArmyStacks(obj.armyStrength ?? 50)
         if (myPower >= ATTACK_POWER_RATIO * armyPower(defenders)) candidates.push(obj)
+      } else if (obj.type === 'artifact') {
+        candidates.push(obj)  // free permanent bonus — always worth grabbing
       } else if (obj.income && obj.playerId === null) {
         candidates.push(obj)  // unclaimed resource structure — always worth grabbing
       }
@@ -207,6 +265,14 @@ export class AIPlayer {
         report.push(`AI attacked your town but was repelled.`)
       }
       return 'combat'
+    }
+
+    if (obj.type === 'artifact' && obj.artifactId) {
+      hero.collectArtifact(obj.artifactId)
+      state.map!.objects = state.map!.objects.filter(o => o.id !== obj.id)
+      hero.gainXp(5)
+      report.push(`AI picked up ${getArtifactById(obj.artifactId)?.name ?? 'an artifact'}.`)
+      return 'capture'
     }
 
     if (obj.income && obj.playerId === null) {

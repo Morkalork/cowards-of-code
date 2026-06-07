@@ -1,4 +1,5 @@
 import Phaser from 'phaser'
+import { savedGameInfo, loadGame } from '../game/state/save'
 
 export class MainMenuScene extends Phaser.Scene {
   constructor() {
@@ -32,6 +33,35 @@ export class MainMenuScene extends Phaser.Scene {
     startBtn.on('pointerdown', () => {
       this.scene.start('LoadingScene')
     })
+
+    // CONTINUE — only when a compatible (version-matched) save exists
+    const info = savedGameInfo()
+    if (info) {
+      const continueBtn = this.add
+        .text(width / 2, height / 2 + 90, '[ CONTINUE ]', {
+          fontSize: '26px',
+          color: '#60c0e0',
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true })
+
+      continueBtn.on('pointerover', () => continueBtn.setColor('#ffffff'))
+      continueBtn.on('pointerout', () => continueBtn.setColor('#60c0e0'))
+      continueBtn.on('pointerdown', () => {
+        if (loadGame()) {
+          this.scene.start('LoadingScene', { load: true })
+        } else {
+          continueBtn.setText('[ SAVE UNREADABLE ]').setColor('#e06060').disableInteractive()
+        }
+      })
+
+      const when = new Date(info.savedAt).toLocaleString()
+      this.add.text(width / 2, height / 2 + 122, `saved: Week ${info.week}, ${info.dayName} — ${when}`, {
+        fontSize: '12px',
+        color: '#6688aa',
+        fontFamily: 'monospace',
+      }).setOrigin(0.5)
+    }
 
     this.add.text(width / 2, height - 30, 'v0.1.0 — engine alpha', {
       fontSize: '12px',

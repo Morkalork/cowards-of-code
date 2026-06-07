@@ -5,10 +5,12 @@ import type { LogEntry } from '../utils/game-log'
 const FRAMES = ['|', '/', '—', '\\']
 
 // ── Console layout ─────────────────────────────────────────────────────────────
+// Docked low (below the map) so it no longer overlaps the player event-log strip,
+// which occupies the bottom ~190px above the 80px HUD (i.e. it starts at y≈450).
 const PANEL_X = 8
-const PANEL_Y = 40
+const PANEL_Y = 206
 const PANEL_W = 600
-const PANEL_H = 540
+const PANEL_H = 236
 const PAD = 10
 const VIEW_X = PANEL_X + PAD
 const VIEW_Y = PANEL_Y + 34

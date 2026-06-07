@@ -19,6 +19,15 @@ export const JAVASCRIPT_FACTION: Faction = {
       unlocksUnits: [],
     },
     {
+      id: 'js_the_basement',
+      name: 'The Basement',
+      description: 'Where the real coders live. Lets you hire additional heroes.',
+      cost: { cpuCycles: 200, coffee: 3 },
+      prerequisites: ['js_code_editor'],
+      unlocksUnits: [],
+      enablesHeroHire: true,
+    },
+    {
       id: 'js_npm_registry',
       name: 'npm Registry',
       description: 'Produces +2 Dependencies per week. Also introduces node_modules bloat.',

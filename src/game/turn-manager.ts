@@ -19,19 +19,19 @@ export class TurnManager {
       this.checkWeeklyReset(state)
     }
 
-    // Restore movement and mana for the new current player's hero
-    const nextHero = state.getHeroForPlayer(state.currentPlayer!.id)
-    if (nextHero) {
-      nextHero.restoreMovement()
-      nextHero.restoreMana()
+    // Restore movement and mana for every hero of the new current player
+    const pid = state.currentPlayer!.id
+    const heroes = state.getHeroesForPlayer(pid)
+    for (const hero of heroes) {
+      hero.restoreMovement()
+      hero.restoreMana()
+    }
 
-      // Refactoring skill reduces Technical Debt
-      if (nextHero.getSkillRank('refactoring_skill') > 0) {
-        for (const town of state.towns) {
-          if (town.playerId === state.currentPlayer!.id) {
-            town.reduceTechnicalDebt(5)
-          }
-        }
+    // Refactoring skill reduces Technical Debt (best rank among the player's heroes)
+    const refactoring = Math.max(0, ...heroes.map(h => h.getSkillRank('refactoring_skill')))
+    if (refactoring > 0) {
+      for (const town of state.towns) {
+        if (town.playerId === pid) town.reduceTechnicalDebt(5)
       }
     }
   }
@@ -40,10 +40,8 @@ export class TurnManager {
     for (const player of state.players) {
       let income = { cpuCycles: 0, memory: 0, dependencies: 0, coffee: 0, stackOverflow: 0 }
 
-      const hero = state.getHeroForPlayer(player.id)
-      const incomeMultiplier = hero
-        ? 1 + (hero.getSkillRank('agile_sprint') * 0.05)
-        : 1
+      const bestAgile = Math.max(0, ...state.getHeroesForPlayer(player.id).map(h => h.getSkillRank('agile_sprint')))
+      const incomeMultiplier = 1 + bestAgile * 0.05
 
       // Town base income
       for (const town of state.towns) {
@@ -68,8 +66,8 @@ export class TurnManager {
     if (state.turn % TURNS_PER_WEEK !== 1) return  // only on first turn of each week
 
     for (const town of state.towns) {
-      const ownerHero = town.playerId ? state.getHeroForPlayer(town.playerId) : null
-      const techLeadBonus = ownerHero?.getSkillRank('tech_lead') ?? 0
+      const ownerHeroes = town.playerId ? state.getHeroesForPlayer(town.playerId) : []
+      const techLeadBonus = Math.max(0, ...ownerHeroes.map(h => h.getSkillRank('tech_lead')))
 
       // Technical Debt ≥ 30: one random unit-producing building is locked out this week
       let lockedBuilding: string | undefined

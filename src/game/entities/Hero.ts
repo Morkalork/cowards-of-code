@@ -1,5 +1,7 @@
 import type { Stack } from './Unit'
 import { XP_TABLE } from '../skills'
+import { getArtifactById } from '../artifacts'
+import type { ArtifactBonuses } from '../artifacts'
 
 export interface HeroPosition {
   x: number
@@ -23,12 +25,15 @@ export class Hero {
   skills: Record<string, number> = {}   // skillId → rank
   army: Stack[] = []                    // up to 7 stacks
 
+  static readonly BASE_MOVEMENT = 10
+  static readonly BASE_MANA = 10
+
   movementPoints: number
-  maxMovementPoints: number = 10
 
   spellbook: string[] = []
   mana: number = 10
-  maxMana: number = 10
+
+  artifacts: string[] = []              // collected artifact ids (permanent bonuses)
 
   position: HeroPosition
   savedPath: { x: number; y: number }[] | null = null  // remembered path across turns
@@ -62,12 +67,34 @@ export class Hero {
 
   get effectiveAttack(): number {
     const rank = this.skills['offensive_programming'] ?? 0
-    return this.baseAttack + rank
+    return this.baseAttack + rank + this.artifactBonus('attack')
   }
 
   get effectiveDefense(): number {
     const rank = this.skills['code_review_skill'] ?? 0
-    return this.baseDefense + rank
+    return this.baseDefense + rank + this.artifactBonus('defense')
+  }
+
+  get maxMovementPoints(): number {
+    return Hero.BASE_MOVEMENT + this.artifactBonus('movement')
+  }
+
+  get maxMana(): number {
+    return Hero.BASE_MANA + this.artifactBonus('mana')
+  }
+
+  /** Sum of a single bonus across all collected artifacts. */
+  private artifactBonus(key: keyof ArtifactBonuses): number {
+    let total = 0
+    for (const id of this.artifacts) {
+      total += getArtifactById(id)?.bonuses[key] ?? 0
+    }
+    return total
+  }
+
+  /** Permanently add an artifact's bonuses by collecting it. */
+  collectArtifact(artifactId: string): void {
+    this.artifacts.push(artifactId)
   }
 
   get xpForNextLevel(): number {
@@ -112,4 +139,81 @@ export class Hero {
   spend(movementCost: number): void {
     this.movementPoints = Math.max(0, this.movementPoints - movementCost)
   }
+
+  toJSON(): SerializedHero {
+    return {
+      id: this.id,
+      definitionId: this.definitionId,
+      playerId: this.playerId,
+      faction: this.faction,
+      name: this.name,
+      heroClass: this.heroClass,
+      level: this.level,
+      experience: this.experience,
+      baseAttack: this.baseAttack,
+      baseDefense: this.baseDefense,
+      skills: { ...this.skills },
+      army: this.army.map(s => ({ ...s })),
+      movementPoints: this.movementPoints,
+      spellbook: [...this.spellbook],
+      mana: this.mana,
+      artifacts: [...this.artifacts],
+      position: { ...this.position },
+      savedPath: this.savedPath ? this.savedPath.map(p => ({ ...p })) : null,
+      pendingLevelUps: this.pendingLevelUps,
+      usedFreeBuilding: this.usedFreeBuilding,
+      survivedFatalCombat: this.survivedFatalCombat,
+    }
+  }
+
+  static fromJSON(data: SerializedHero): Hero {
+    const hero = new Hero({
+      id: data.id,
+      definitionId: data.definitionId,
+      playerId: data.playerId,
+      faction: data.faction,
+      name: data.name,
+      heroClass: data.heroClass,
+      baseAttack: data.baseAttack,
+      baseDefense: data.baseDefense,
+      position: data.position,
+    })
+    hero.level = data.level
+    hero.experience = data.experience
+    hero.skills = { ...data.skills }
+    hero.army = data.army.map(s => ({ ...s }))
+    hero.movementPoints = data.movementPoints
+    hero.spellbook = [...data.spellbook]
+    hero.mana = data.mana
+    hero.artifacts = [...(data.artifacts ?? [])]
+    hero.savedPath = data.savedPath ? data.savedPath.map(p => ({ ...p })) : null
+    hero.pendingLevelUps = data.pendingLevelUps
+    hero.usedFreeBuilding = data.usedFreeBuilding
+    hero.survivedFatalCombat = data.survivedFatalCombat
+    return hero
+  }
+}
+
+export interface SerializedHero {
+  id: string
+  definitionId: string
+  playerId: string
+  faction: string
+  name: string
+  heroClass: string
+  level: number
+  experience: number
+  baseAttack: number
+  baseDefense: number
+  skills: Record<string, number>
+  army: Stack[]
+  movementPoints: number
+  spellbook: string[]
+  mana: number
+  artifacts: string[]
+  position: HeroPosition
+  savedPath: { x: number; y: number }[] | null
+  pendingLevelUps: number
+  usedFreeBuilding: boolean
+  survivedFatalCombat: boolean
 }

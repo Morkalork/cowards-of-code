@@ -100,6 +100,12 @@ export class Town {
       .map(b => b.id)
   }
 
+  /** True when a built structure (The Basement) allows hiring additional heroes. */
+  canHireHeroes(): boolean {
+    const factionDef = getFaction(this.faction)
+    return factionDef.buildings.some(b => b.enablesHeroHire && this.builtBuildings.has(b.id))
+  }
+
   /** Total weekly Technical Debt reduction from built structures (e.g. Code Review). */
   buildingDebtReduction(): number {
     const factionDef = getFaction(this.faction)
@@ -163,4 +169,42 @@ export class Town {
   private getBuildingDef(id: string): BuildingDefinition | undefined {
     return getFaction(this.faction).buildings.find(b => b.id === id)
   }
+
+  toJSON(): SerializedTown {
+    return {
+      id: this.id,
+      faction: this.faction,
+      playerId: this.playerId,
+      position: { ...this.position },
+      builtBuildings: [...this.builtBuildings],
+      unitPools: { ...this.unitPools },
+      garrison: this.garrison.map(s => ({ ...s })),
+      technicalDebt: this.technicalDebt,
+    }
+  }
+
+  static fromJSON(data: SerializedTown): Town {
+    const town = new Town({
+      id: data.id,
+      faction: data.faction,
+      position: data.position,
+      playerId: data.playerId,
+    })
+    town.builtBuildings = new Set(data.builtBuildings)
+    town.unitPools = { ...data.unitPools }
+    town.garrison = data.garrison.map(s => ({ ...s }))
+    town.technicalDebt = data.technicalDebt
+    return town
+  }
+}
+
+export interface SerializedTown {
+  id: string
+  faction: string
+  playerId: string | null
+  position: { x: number; y: number }
+  builtBuildings: string[]
+  unitPools: Record<string, number>
+  garrison: Stack[]
+  technicalDebt: number
 }

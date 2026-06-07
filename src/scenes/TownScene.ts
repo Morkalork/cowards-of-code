@@ -1,10 +1,11 @@
 import Phaser from 'phaser'
-import { GameState } from '../game/state/GameState'
+import { GameState, MAX_HEROES_PER_PLAYER, HERO_HIRE_COST } from '../game/state/GameState'
 import { Town } from '../game/entities/Town'
 import { canAfford } from '../game/resources'
 import type { Resources } from '../game/resources'
 import { getFaction } from '../game/factions/index'
 import type { BuildingDefinition, UnitDefinition } from '../game/factions/types'
+import { saveGame } from '../game/state/save'
 import type { UIOverlayScene } from './UIOverlayScene'
 import type { Hero } from '../game/entities/Hero'
 import type { Stack } from '../game/entities/Unit'
@@ -69,6 +70,7 @@ export class TownScene extends Phaser.Scene {
   private resourceText!: Phaser.GameObjects.Text
   private tdBar!: Phaser.GameObjects.Rectangle
   private tdText!: Phaser.GameObjects.Text
+  private hireBtn?: Phaser.GameObjects.Text
   private statusText!: Phaser.GameObjects.Text
 
   private recruitCounts: Record<string, number> = {}
@@ -86,12 +88,14 @@ export class TownScene extends Phaser.Scene {
     this.town   = this.state.towns.find(t => t.id === tid)!
     this.faction = getFaction(this.town.faction)
 
-    this.visitingHero = this.state.getHeroForPlayer('p1') ?? null
-    this.heroAtTown = !!(
-      this.visitingHero &&
-      this.visitingHero.position.x === this.town.position.x &&
-      this.visitingHero.position.y === this.town.position.y
-    )
+    // A hero is "at the town" if any of the player's heroes stands on its tile.
+    this.visitingHero = this.state.getHeroesForPlayer('p1').find(h =>
+      h.position.x === this.town.position.x && h.position.y === this.town.position.y
+    ) ?? null
+    this.heroAtTown = this.visitingHero !== null
+
+    // Auto-save on entering town (purchases made here are re-saved on return to the map).
+    saveGame(this.state)
 
     // Background
     this.add.rectangle(0, 0, width, height, C.bg).setOrigin(0)
@@ -157,6 +161,52 @@ export class TownScene extends Phaser.Scene {
       overlay(this)?.showSpinner()
       this.time.delayedCall(50, () => this.scene.start('AdventureMapScene'))
     })
+
+    // Hire-hero control (requires The Basement)
+    this.hireBtn = this.add.text(width - 16, 42, '', {
+      fontSize: '13px', color: '#60e0a0', fontFamily: 'monospace',
+    }).setOrigin(1, 0).setInteractive({ useHandCursor: true })
+    this.hireBtn.on('pointerover', () => { if (this.canHireNow()) this.hireBtn?.setColor(C.white) })
+    this.hireBtn.on('pointerout',  () => this.updateHireBtn())
+    this.hireBtn.on('pointerdown', () => this.doHire())
+    this.updateHireBtn()
+  }
+
+  private canHireNow(): boolean {
+    return this.town.canHireHeroes()
+      && this.state.getHeroesForPlayer('p1').length < MAX_HEROES_PER_PLAYER
+      && canAfford(this.state.resources['p1']!, HERO_HIRE_COST)
+  }
+
+  private updateHireBtn() {
+    if (!this.hireBtn) return
+    if (!this.town.canHireHeroes()) { this.hireBtn.setVisible(false); return }
+    this.hireBtn.setVisible(true)
+    const n = this.state.getHeroesForPlayer('p1').length
+    if (n >= MAX_HEROES_PER_PLAYER) {
+      this.hireBtn.setText(`Heroes ${n}/${MAX_HEROES_PER_PLAYER} (max)`).setColor('#886666')
+    } else {
+      const cost = `${HERO_HIRE_COST.cpuCycles} CPU, ${HERO_HIRE_COST.coffee} ☕`
+      this.hireBtn
+        .setText(`[ + HIRE HERO — ${cost} ]  (${n}/${MAX_HEROES_PER_PLAYER})`)
+        .setColor(this.canHireNow() ? '#60e0a0' : '#888866')
+    }
+  }
+
+  private doHire() {
+    if (!this.canHireNow()) {
+      this.setStatus(this.town.canHireHeroes()
+        ? 'Cannot hire — need resources or already at the hero cap.'
+        : 'Build The Basement first to hire heroes.')
+      return
+    }
+    const hero = this.state.hireHero('p1', this.town.id)
+    if (hero) {
+      this.visitingHero = hero          // new hero stands on the town
+      this.heroAtTown = true
+      this.setStatus(`Hired ${hero.name}! They wait at the town with a starter squad.`)
+      this.refreshAll()
+    }
   }
 
   // ── Building panel (left half) ───────────────────────────────────────────────
@@ -634,6 +684,7 @@ export class TownScene extends Phaser.Scene {
 
     this.refreshBuildingList()
     this.refreshUnitList()
+    this.updateHireBtn()
   }
 
   // ── Utility ───────────────────────────────────────────────────────────────────

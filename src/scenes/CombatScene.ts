@@ -5,6 +5,7 @@ import { getSpellById } from '../game/spells'
 import { calculateDamage } from '../utils/combat-calculator'
 import { neutralArmy } from '../game/combat/neutralArmy'
 import { gameLog } from '../utils/game-log'
+import { saveGame } from '../game/state/save'
 import type { SpellDefinition } from '../game/spells'
 import type { Hero } from '../game/entities/Hero'
 import type { UIOverlayScene } from './UIOverlayScene'
@@ -99,6 +100,7 @@ export class CombatScene extends Phaser.Scene {
 
   private gridGfx!:    Phaser.GameObjects.Graphics
   private unitLayer!:  Phaser.GameObjects.Graphics
+  private hoverGfx!:   Phaser.GameObjects.Graphics   // attack-approach preview on hover
   private unitObjs: Phaser.GameObjects.GameObject[] = []   // per-frame unit labels/bars, cleared each refresh
   private turnBarCont!: Phaser.GameObjects.Container
   private infoText!:   Phaser.GameObjects.Text
@@ -108,6 +110,7 @@ export class CombatScene extends Phaser.Scene {
   private roundText!:  Phaser.GameObjects.Text
 
   private attackerPlayerId!: string
+  private attackerHero!: Hero             // the specific hero leading the attack
   private neutralCampId?: string
   private defenderHero?: Hero             // hero-vs-hero: the defending player's hero
   private captureTownId?: string          // town that flips to the attacker on victory
@@ -119,12 +122,17 @@ export class CombatScene extends Phaser.Scene {
 
   create(data: {
     attackerPlayerId: string
+    attackerHeroId?: string
     neutralCampId?: string
     defenderHeroPlayerId?: string
     captureTownId?: string
   }) {
     this.state                = GameState.getInstance()
     this.attackerPlayerId     = data.attackerPlayerId
+    this.attackerHero         = (data.attackerHeroId
+      ? this.state.heroes.find(h => h.id === data.attackerHeroId)
+      : undefined)
+      ?? this.state.heroes.find(h => h.playerId === data.attackerPlayerId)!
     this.neutralCampId        = data.neutralCampId
     this.captureTownId        = data.captureTownId
     this.defenderHero         = data.defenderHeroPlayerId
@@ -140,9 +148,14 @@ export class CombatScene extends Phaser.Scene {
     this.spellTarget      = null
     this.unitObjs         = []
 
+    // Auto-save on entering combat: combat isn't itself resumable, so a reload
+    // mid-fight resumes on the adventure map with the pre-fight army intact.
+    saveGame(this.state)
+
     this.add.rectangle(0, 0, 1280, 720, 0x060a14).setOrigin(0)
     this.gridGfx  = this.add.graphics()
     this.unitLayer = this.add.graphics().setDepth(5)
+    this.hoverGfx  = this.add.graphics().setDepth(6)
 
     this.buildUnits()
     this.placeUnits()
@@ -155,6 +168,7 @@ export class CombatScene extends Phaser.Scene {
     // Press-and-hold a unit to inspect (modal); a quick tap performs the action.
     this.input.on('pointerdown', (ptr: Phaser.Input.Pointer) => this.onPointerDown(ptr))
     this.input.on('pointerup',   (ptr: Phaser.Input.Pointer) => this.onPointerUp(ptr))
+    this.input.on('pointermove', (ptr: Phaser.Input.Pointer) => this.onPointerMove(ptr))
 
     // An undefended objective (e.g. an empty enemy town) is an instant victory.
     if (!this.units.some(u => u.side === 'defender')) {
@@ -204,6 +218,62 @@ export class CombatScene extends Phaser.Scene {
     const row = Math.floor((ptr.y - GRID_Y) / CELL_H)
     if (col < 0 || col >= GRID_COLS || row < 0 || row >= GRID_ROWS) return undefined
     return this.unitAt(col, row)
+  }
+
+  // ── Attack-approach hover preview ──────────────────────────────────────────────
+
+  /** While hovering an attackable enemy, show which square the active unit would strike from. */
+  private onPointerMove(ptr: Phaser.Input.Pointer) {
+    this.hoverGfx.clear()
+    if (this.consoleOpen() || !this.activeId || this.spellTarget) return
+    const active = this.activeId ? this.unitById(this.activeId) : null
+    if (!active || active.side !== 'attacker') return
+
+    const target = this.unitAtPointer(ptr)
+    if (!target || target.side !== 'defender') return
+
+    if (active.isRanged) {
+      // No approach side for a ranged shot — just frame the target.
+      const tx = GRID_X + target.col * CELL_W, ty = GRID_Y + target.row * CELL_H
+      this.hoverGfx.lineStyle(3, 0xffee44, 1)
+      this.hoverGfx.strokeRect(tx + 2, ty + 2, CELL_W - 4, CELL_H - 4)
+      return
+    }
+
+    const cell = this.chooseApproachCell(active, target, ptr.x, ptr.y)
+    if (cell) this.drawApproachIndicator(cell, target)
+  }
+
+  /** Highlight the approach cell and draw an arrow into the enemy showing the attack direction. */
+  private drawApproachIndicator(cell: [number, number], target: CombatUnit) {
+    const [c, r] = cell
+    const ax = GRID_X + c * CELL_W, ay = GRID_Y + r * CELL_H
+    const acx = ax + CELL_W / 2, acy = ay + CELL_H / 2
+    const tcx = GRID_X + target.col * CELL_W + CELL_W / 2
+    const tcy = GRID_Y + target.row * CELL_H + CELL_H / 2
+    const g = this.hoverGfx
+
+    // Approach square highlight
+    g.fillStyle(0x33ddff, 0.28)
+    g.fillRect(ax + 2, ay + 2, CELL_W - 4, CELL_H - 4)
+    g.lineStyle(3, 0x66eeff, 1)
+    g.strokeRect(ax + 2, ay + 2, CELL_W - 4, CELL_H - 4)
+
+    // Direction arrow from the approach square toward the enemy
+    const ang = Math.atan2(tcy - acy, tcx - acx)
+    const sx = acx + Math.cos(ang) * CELL_W * 0.22
+    const sy = acy + Math.sin(ang) * CELL_H * 0.22
+    const ex = tcx - Math.cos(ang) * CELL_W * 0.42
+    const ey = tcy - Math.sin(ang) * CELL_H * 0.42
+    g.lineStyle(4, 0xffee44, 1)
+    g.lineBetween(sx, sy, ex, ey)
+    const head = 11
+    g.fillStyle(0xffee44, 1)
+    g.fillTriangle(
+      ex, ey,
+      ex - Math.cos(ang - 0.45) * head, ey - Math.sin(ang - 0.45) * head,
+      ex - Math.cos(ang + 0.45) * head, ey - Math.sin(ang + 0.45) * head,
+    )
   }
 
   // ── Stat inspect modal ─────────────────────────────────────────────────────────
@@ -256,7 +326,7 @@ export class CombatScene extends Phaser.Scene {
   // ── Build units ───────────────────────────────────────────────────────────────
 
   private buildUnits() {
-    const hero = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
 
     for (const stack of hero.army) {
       const def = this.resolveUnitDef(stack.unitId)
@@ -549,7 +619,7 @@ export class CombatScene extends Phaser.Scene {
     const active = this.activeId ? this.unitById(this.activeId) : null
     if (active?.side !== 'attacker') return
 
-    const hero    = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
     const canCast = !this.heroHasCastThisRound && hero.mana > 0
 
     const title = this.add.text(0, 0,
@@ -622,6 +692,7 @@ export class CombatScene extends Phaser.Scene {
 
     this.activeId  = u.id
     this.spellTarget = null
+    this.hoverGfx?.clear()
 
     if (u.stunTurnsLeft > 0) {
       u.stunTurnsLeft--
@@ -650,6 +721,7 @@ export class CombatScene extends Phaser.Scene {
     this.activeId  = null
     this.reachable = new Map()
     this.spellTarget = null
+    this.hoverGfx?.clear()
     this.skipBtn.setVisible(false)
     this.refresh()
     this.time.delayedCall(120, () => this.startActiveTurn())
@@ -754,7 +826,7 @@ export class CombatScene extends Phaser.Scene {
   /** One damage application from striker to target; returns units killed. */
   private strikeOnce(striker: CombatUnit, target: CombatUnit): number {
     if (striker.count <= 0 || target.count <= 0) return 0
-    const hero = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
     const heroAtk = (u: CombatUnit) => u.side === 'attacker'
       ? hero.effectiveAttack : (this.defenderHero?.effectiveAttack ?? 0)
     const heroDef = (u: CombatUnit) => u.side === 'attacker'
@@ -783,7 +855,7 @@ export class CombatScene extends Phaser.Scene {
   }
 
   private executeAttack(attacker: CombatUnit, defender: CombatUnit) {
-    const hero = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
     const meleeAttack = Math.abs(attacker.col - defender.col) <= 1
                      && Math.abs(attacker.row - defender.row) <= 1
 
@@ -831,7 +903,7 @@ export class CombatScene extends Phaser.Scene {
 
   private resolveSpellTarget(_caster: CombatUnit, target?: CombatUnit) {
     const spell = this.spellTarget!
-    const hero  = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
 
     if (spell.target === 'enemy_stack'    && target?.side !== 'defender') { this.setStatus('Select an enemy.'); return }
     if (spell.target === 'friendly_stack' && target?.side !== 'attacker') { this.setStatus('Select an ally.'); return }
@@ -990,7 +1062,8 @@ export class CombatScene extends Phaser.Scene {
 
   private endCombat(result: 'victory' | 'defeat' | 'retreat') {
     this.input.removeAllListeners()
-    const hero = this.state.heroes.find(h => h.playerId === this.attackerPlayerId)!
+    const hero = this.attackerHero
+    const heroColor = this.state.getFactionColor(hero.faction)
 
     if (result === 'victory') {
       if (this.neutralCampId) {
@@ -1003,20 +1076,21 @@ export class CombatScene extends Phaser.Scene {
       hero.gainXp(this.defenderXp)
       this.setStatus(`Victory!  +${this.defenderXp} XP`)
       gameLog.history(
-        `Combat won: +${this.defenderXp} XP` + (this.captureTownId ? ', enemy town captured!' : '.'),
+        `${hero.name} won the battle: +${this.defenderXp} XP` + (this.captureTownId ? ', enemy town captured!' : '.'),
+        heroColor,
       )
     }
 
     if (result === 'defeat') {
       this.setStatus('Defeated...')
-      gameLog.history(`${hero.name} was defeated in combat.`)
+      gameLog.history(`${hero.name} was defeated in combat.`, heroColor)
     }
 
     if (result === 'retreat') {
       const town = this.state.towns.find(t => t.playerId === this.attackerPlayerId)
       town?.addTechnicalDebt(10)
       this.setStatus('Retreated!  +10 Technical Debt')
-      gameLog.history(`${hero.name} retreated (+10 Technical Debt).`)
+      gameLog.history(`${hero.name} retreated (+10 Technical Debt).`, heroColor)
     }
 
     // Write surviving armies back to their heroes.

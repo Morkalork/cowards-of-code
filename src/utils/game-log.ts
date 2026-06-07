@@ -5,6 +5,7 @@ export interface LogEntry {
   turn: number
   kind: LogKind
   text: string
+  color?: number   // agent colour (e.g. faction) for player-facing rendering; undefined = neutral
 }
 
 type Listener = (entry: LogEntry) => void
@@ -31,9 +32,9 @@ class GameLog {
   /** Stamps entries with the current turn; wired up by GameState. */
   getTurn: () => number = () => 0
 
-  /** A permanent, player-visible game event (kept in production). */
-  history(text: string): void {
-    this.add('history', text)
+  /** A permanent, player-visible game event (kept in production). `color` = the agent's colour. */
+  history(text: string, color?: number): void {
+    this.add('history', text, color)
   }
 
   /** Developer diagnostics — suppressed (and tree-shaken) in production. */
@@ -43,8 +44,8 @@ class GameLog {
     console.debug(`[game] ${text}`)
   }
 
-  private add(kind: LogKind, text: string): void {
-    const entry: LogEntry = { seq: ++this.seq, turn: this.getTurn(), kind, text }
+  private add(kind: LogKind, text: string, color?: number): void {
+    const entry: LogEntry = { seq: ++this.seq, turn: this.getTurn(), kind, text, color }
     this.entries.push(entry)
     if (this.entries.length > this.cap) this.entries.shift()
     for (const listener of this.listeners) listener(entry)

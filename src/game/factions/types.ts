@@ -10,6 +10,7 @@ export interface BuildingDefinition {
   upgradeOf?: string         // this building replaces the one with this ID
   weeklyIncome?: Partial<Resources>
   debtReduction?: number     // Technical Debt removed per week while built (e.g. Code Review)
+  enablesHeroHire?: boolean  // when built, the town can hire additional heroes (The Basement)
 }
 
 export interface UnitDefinition {

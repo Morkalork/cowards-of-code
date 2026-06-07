@@ -19,6 +19,15 @@ export const CSHARP_FACTION: Faction = {
       unlocksUnits: [],
     },
     {
+      id: 'cs_the_basement',
+      name: 'The Basement',
+      description: 'Where the real coders live. Lets you hire additional heroes.',
+      cost: { cpuCycles: 200, coffee: 3 },
+      prerequisites: ['cs_visual_studio'],
+      unlocksUnits: [],
+      enablesHeroHire: true,
+    },
+    {
       id: 'cs_nuget_registry',
       name: 'NuGet Registry',
       description: 'Produces +2 Dependencies per week.',
